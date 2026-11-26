@@ -1,0 +1,1333 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NeoDen K1830 — Altium PnP & Gerber ZIP Viewer</title>
+  <meta name="theme-color" content="#1e293b" />
+  <link rel="manifest" href="manifest.json" />
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+  <style>
+    :root {
+      --bg: #f4f6f9;
+      --card: #ffffff;
+      --text: #1e293b;
+      --muted: #64748b;
+      --border: #cbd5e1;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --ok-bg: #dcfce7;
+      --ok-fg: #166534;
+      --warn-bg: #fee2e2;
+      --warn-fg: #991b1b;
+      --bot-bg: #fef3c7;
+      --selected-bg: #dbeafe;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Segoe UI", monospace;
+      background: var(--bg);
+      color: var(--text);
+      padding: 16px;
+    }
+
+    .app {
+      max-width: 1360px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .drop-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(37, 99, 235, 0.14);
+      backdrop-filter: blur(2px);
+      border: 3px dashed var(--primary);
+      z-index: 999;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+    }
+
+    body.dragging .drop-overlay {
+      display: flex;
+    }
+
+    .drop-card {
+      background: #ffffff;
+      color: var(--text);
+      padding: 24px 36px;
+      border-radius: 12px;
+      border: 1px solid var(--primary);
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.18);
+      font-size: 16px;
+      font-weight: 700;
+      text-align: center;
+    }
+
+    .toolbar {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+
+    button, select, .btn-file {
+      font-family: inherit;
+      font-size: 13px;
+      padding: 8px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: #fff;
+      color: var(--text);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #fff;
+      font-weight: 600;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--primary-hover);
+    }
+
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    input[type="file"] {
+      display: none;
+    }
+
+    .banner {
+      padding: 10px 14px;
+      border-radius: 6px;
+      font-weight: 600;
+      font-size: 13px;
+      background: #e2e8f0;
+      color: #334155;
+    }
+
+    .banner.ok { background: var(--ok-bg); color: var(--ok-fg); }
+    .banner.warn { background: var(--warn-bg); color: var(--warn-fg); }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1.15fr 1fr;
+      gap: 12px;
+    }
+
+    @media (max-width: 1020px) {
+      .grid-2 { grid-template-columns: 1fr; }
+    }
+
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .panel-header {
+      padding: 10px 14px;
+      background: #f8fafc;
+      border-bottom: 1px solid var(--border);
+      font-weight: 700;
+      font-size: 13px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .table-wrap {
+      overflow: auto;
+      max-height: 480px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+
+    th, td {
+      padding: 6px 8px;
+      border-bottom: 1px solid #e2e8f0;
+      white-space: nowrap;
+    }
+
+    th {
+      position: sticky;
+      top: 0;
+      background: #f1f5f9;
+      text-align: left;
+      z-index: 1;
+    }
+
+    td.num { text-align: right; }
+    td.center { text-align: center; }
+
+    tr.pnp-row { cursor: pointer; }
+    tr.pnp-row:hover { filter: brightness(0.97); }
+    tr.bottom-layer { background: var(--bot-bg); }
+    tr.coord-error, tr.mixed-alert { background: var(--warn-bg); color: var(--warn-fg); }
+    tr.selected-row {
+      background: var(--selected-bg) !important;
+      outline: 2px solid var(--primary);
+      outline-offset: -2px;
+    }
+
+    .viewer-controls {
+      padding: 8px 12px;
+      background: #f8fafc;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      font-size: 12px;
+    }
+
+    .viewer-controls label {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .canvas-box {
+      position: relative;
+      background: #0b1220;
+      height: 430px;
+      overflow: hidden;
+    }
+
+    canvas#pcbCanvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      cursor: grab;
+    }
+
+    canvas#pcbCanvas.panning {
+      cursor: grabbing;
+    }
+
+    .canvas-hud {
+      position: absolute;
+      left: 10px;
+      bottom: 10px;
+      background: rgba(15, 23, 42, 0.85);
+      color: #e2e8f0;
+      padding: 6px 10px;
+      border-radius: 6px;
+      font-size: 11.5px;
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      pointer-events: none;
+      max-width: 92%;
+    }
+
+    .gerber-pre {
+      margin: 0;
+      padding: 10px 12px;
+      font-size: 12px;
+      line-height: 1.4;
+      overflow: auto;
+      max-height: 180px;
+      background: #0f172a;
+      color: #e2e8f0;
+      white-space: pre;
+      border-top: 1px solid var(--border);
+    }
+
+    .status {
+      font-size: 12px;
+      color: var(--muted);
+      padding: 4px 2px;
+    }
+  </style>
+</head>
+<body>
+  <div class="drop-overlay">
+    <div class="drop-card">
+      📥 Перетягніть сюди <b>.zip</b> (Gerber) або <b>.csv</b> (Altium Pick & Place)
+    </div>
+  </div>
+
+  <div class="app">
+    <div class="toolbar">
+      <label class="btn-file btn-primary">
+        📂 Відкрити Altium PnP (.csv)
+        <input id="csvInput" type="file" accept=".csv,.txt,text/csv" />
+      </label>
+
+      <label class="btn-file">
+        🗜️ Відкрити Gerber архів (.zip)
+        <input id="zipInput" type="file" accept=".zip,application/zip" />
+      </label>
+
+      <button id="saveBtn" disabled>💾 Зберегти оброблений (.txt)</button>
+      <button id="copyBtn" disabled>📋 Копіювати TXT</button>
+
+      <label>
+        Шар:
+        <select id="layerSelect">
+          <option value="Всі шари">Всі шари</option>
+        </select>
+      </label>
+
+      <button id="resetViewBtn" type="button">🎯 Центрувати (R)</button>
+    </div>
+
+    <div id="banner" class="banner">
+      Перетягніть або оберіть CSV-файл Pick & Place з Altium Designer та/або ZIP-архів з Gerber-файлами...
+    </div>
+
+    <div class="grid-2">
+      <div class="panel">
+        <div class="panel-header">
+          <span>Pick & Place (Nozzle = 0)</span>
+          <span id="pnpCount">0 рядків</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Comment</th>
+                <th>Footprint</th>
+                <th>Designator</th>
+                <th>Nozzle</th>
+                <th>Pos X</th>
+                <th>Pos Y</th>
+                <th>Angle</th>
+                <th>Layer</th>
+              </tr>
+            </thead>
+            <tbody id="pnpBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <span>Gerber & PnP Об'єкти</span>
+          <span id="gerberMeta">не завантажено</span>
+        </div>
+
+        <div class="viewer-controls">
+          <label><input type="checkbox" id="chkOutline" checked /> Outline</label>
+          <label><input type="checkbox" id="chkCopper" checked /> Copper</label>
+          <label><input type="checkbox" id="chkMask" checked /> Soldermask</label>
+          <label><input type="checkbox" id="chkSilk" checked /> Silkscreen</label>
+          <label><input type="checkbox" id="chkDrill" checked /> Drill</label>
+          <label><input type="checkbox" id="chkPnp" checked /> PnP об'єкти</label>
+          <label><input type="checkbox" id="chkLabels" checked /> Підписи</label>
+        </div>
+
+        <div class="canvas-box">
+          <canvas id="pcbCanvas"></canvas>
+          <div id="canvasHud" class="canvas-hud">
+            Колесо: зум | ЛКМ: панорама | Клік по об'єкту: вибір у таблиці
+          </div>
+        </div>
+
+        <pre id="gerberOutput" class="gerber-pre">Оберіть або перетягніть .zip з Gerber-файлами для перегляду списку та рендеру...</pre>
+      </div>
+    </div>
+
+    <div id="status" class="status">Готово (Drag & Drop + PWA режим)</div>
+  </div>
+
+  <script>
+    let currentCsvName = "output";
+    let parsedRows = [];
+    let layersFound = new Set();
+    let unitsDetected = "невідомо";
+    let coordWarnings = 0;
+    let selectedRowIndex = -1;
+    let hoveredRowIndex = -1;
+
+    // Gerber state
+    let gerberLayers = []; // { name, category, primitives, bounds }
+    let gerberBounds = null; // { minX, minY, maxX, maxY }
+
+    // Camera state (in board mm)
+    const viewState = {
+      scale: 4,      // px per mm
+      offsetX: 40,   // screen px
+      offsetY: 390,  // screen px
+      isPanning: false,
+      dragStartX: 0,
+      dragStartY: 0,
+      movedDuringDrag: false,
+    };
+
+    const csvInput = document.getElementById("csvInput");
+    const zipInput = document.getElementById("zipInput");
+    const saveBtn = document.getElementById("saveBtn");
+    const copyBtn = document.getElementById("copyBtn");
+    const layerSelect = document.getElementById("layerSelect");
+    const resetViewBtn = document.getElementById("resetViewBtn");
+    const banner = document.getElementById("banner");
+    const pnpBody = document.getElementById("pnpBody");
+    const pnpCount = document.getElementById("pnpCount");
+    const gerberOutput = document.getElementById("gerberOutput");
+    const gerberMeta = document.getElementById("gerberMeta");
+    const statusEl = document.getElementById("status");
+    const canvas = document.getElementById("pcbCanvas");
+    const ctx = canvas.getContext("2d");
+    const canvasHud = document.getElementById("canvasHud");
+
+    const layerToggles = {
+      outline: document.getElementById("chkOutline"),
+      copper: document.getElementById("chkCopper"),
+      mask: document.getElementById("chkMask"),
+      silk: document.getElementById("chkSilk"),
+      drill: document.getElementById("chkDrill"),
+      pnp: document.getElementById("chkPnp"),
+      labels: document.getElementById("chkLabels"),
+    };
+
+    function formatNum(rawVal) {
+      const cleaned = String(rawVal ?? "")
+        .trim()
+        .replace(",", ".")
+        .replace(/mm|mil/gi, "")
+        .trim();
+      const val = Number(cleaned);
+      if (!Number.isFinite(val)) {
+        throw new Error("NaN");
+      }
+      if (Number.isInteger(val)) {
+        return { val, str: String(val) };
+      }
+      const str = val.toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
+      return { val, str: str || "0" };
+    }
+
+    function parseCsvLine(line, delimiter = ",") {
+      const result = [];
+      let current = "";
+      let inQuotes = false;
+
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') {
+          if (inQuotes && line[i + 1] === '"') {
+            current += '"';
+            i++;
+          } else {
+            inQuotes = !inQuotes;
+          }
+        } else if (ch === delimiter && !inQuotes) {
+          result.push(current);
+          current = "";
+        } else {
+          current += ch;
+        }
+      }
+      result.push(current);
+      return result;
+    }
+
+    function findCol(headers, aliases) {
+      for (let i = 0; i < headers.length; i++) {
+        const h = headers[i].toLowerCase();
+        if (aliases.some((a) => h.includes(a.toLowerCase()))) {
+          return i;
+        }
+      }
+      return -1;
+    }
+
+    function handleCsvText(text, fileName) {
+      currentCsvName = fileName.replace(/\.[^/.]+$/, "");
+      parsedRows = [];
+      layersFound = new Set();
+      unitsDetected = "невідомо";
+      coordWarnings = 0;
+      selectedRowIndex = -1;
+      hoveredRowIndex = -1;
+
+      const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
+      let tableStartIdx = -1;
+
+      for (let i = 0; i < lines.length; i++) {
+        const stripped = lines[i].trim();
+        if (stripped.toLowerCase().startsWith("units used:")) {
+          unitsDetected = stripped.split(":").slice(1).join(":").trim();
+        }
+        if (
+          stripped.includes("Designator") &&
+          (stripped.includes("Center-X") || stripped.includes("Mid X") || stripped.includes("Pos X"))
+        ) {
+          tableStartIdx = i;
+          break;
+        }
+      }
+
+      if (tableStartIdx === -1) {
+        alert("Не знайдено заголовок таблиці в CSV-файлі.");
+        return;
+      }
+
+      const headersClean = parseCsvLine(lines[tableStartIdx]).map((h) => h.trim());
+      const idxComment = findCol(headersClean, ["Comment"]);
+      const idxFootprint = findCol(headersClean, ["Footprint"]);
+      const idxDesignator = findCol(headersClean, ["Designator"]);
+      const idxX = findCol(headersClean, ["Center-X", "Mid X", "Pos X"]);
+      const idxY = findCol(headersClean, ["Center-Y", "Mid Y", "Pos Y"]);
+      const idxRot = findCol(headersClean, ["Rotation", "Angle"]);
+      const idxLayer = findCol(headersClean, ["Layer"]);
+
+      const minRequired = Math.min(idxComment, idxFootprint, idxDesignator, idxX, idxY, idxRot);
+      if (minRequired < 0) {
+        alert("Не знайдено потрібні колонки:\n" + headersClean.join(", "));
+        return;
+      }
+
+      const maxIdx = Math.max(idxComment, idxFootprint, idxDesignator, idxX, idxY, idxRot);
+
+      for (let i = tableStartIdx + 1; i < lines.length; i++) {
+        const rawLine = lines[i];
+        if (!rawLine || !rawLine.trim()) continue;
+        const row = parseCsvLine(rawLine);
+        if (row.every((c) => !c.trim())) continue;
+        if (row[0].trim().startsWith("===")) continue;
+        if (row.length <= maxIdx) continue;
+
+        const comment = row[idxComment].trim().replace(/,/g, ".");
+        const footprint = row[idxFootprint].trim().replace(/,/g, "_");
+        const designator = row[idxDesignator].trim();
+
+        let valX = 0, valY = 0, valRot = 0, xStr = "", yStr = "", rotStr = "", isCoordOk = true;
+        try {
+          const fx = formatNum(row[idxX]);
+          const fy = formatNum(row[idxY]);
+          const fr = formatNum(row[idxRot]);
+          valX = fx.val; xStr = fx.str;
+          valY = fy.val; yStr = fy.str;
+          valRot = fr.val; rotStr = fr.str;
+        } catch {
+          xStr = row[idxX].trim().replace(/,/g, ".");
+          yStr = row[idxY].trim().replace(/,/g, ".");
+          rotStr = row[idxRot].trim().replace(/,/g, ".");
+          isCoordOk = false;
+          coordWarnings++;
+        }
+
+        const layer =
+          idxLayer >= 0 && idxLayer < row.length && row[idxLayer].trim()
+            ? row[idxLayer].trim()
+            : "Unknown";
+        layersFound.add(layer);
+
+        parsedRows.push({
+          _idx: parsedRows.length,
+          Comment: comment,
+          Footprint: footprint,
+          Designator: designator,
+          Nozzle: "0",
+          "Pos X": xStr,
+          "Pos Y": yStr,
+          Angle: rotStr,
+          Layer: layer,
+          valX,
+          valY,
+          valRot,
+          isCoordOk,
+        });
+      }
+
+      const sortedLayers = [...layersFound].sort();
+      layerSelect.innerHTML =
+        `<option value="Всі шари">Всі шари</option>` +
+        sortedLayers.map((l) => `<option value="${escapeHtml(l)}">${escapeHtml(l)}</option>`).join("");
+      layerSelect.value = "Всі шари";
+
+      renderPnpTable();
+      updateBanner();
+      saveBtn.disabled = parsedRows.length === 0;
+      copyBtn.disabled = parsedRows.length === 0;
+      statusEl.textContent = `Завантажено CSV: ${fileName}`;
+      fitViewToContent();
+      drawScene();
+    }
+
+    function getFilteredRows() {
+      const selectedLayer = layerSelect.value;
+      return parsedRows.filter(
+        (r) => selectedLayer === "Всі шари" || r.Layer === selectedLayer
+      );
+    }
+
+    function renderPnpTable() {
+      const filtered = getFilteredRows();
+      const hasMultipleLayers = layersFound.size > 1;
+
+      pnpBody.innerHTML = filtered
+        .map((r) => {
+          let cls = "pnp-row";
+          if (!r.isCoordOk || r.valX > 540 || r.valY > 300) {
+            cls += " coord-error";
+          } else if (hasMultipleLayers) {
+            cls += r.Layer.toLowerCase().includes("bottom") ? " bottom-layer" : " mixed-alert";
+          } else if (r.Layer.toLowerCase().includes("bottom")) {
+            cls += " bottom-layer";
+          }
+          if (r._idx === selectedRowIndex) {
+            cls += " selected-row";
+          }
+
+          return `<tr class="${cls}" data-idx="${r._idx}">
+            <td>${escapeHtml(r.Comment)}</td>
+            <td>${escapeHtml(r.Footprint)}</td>
+            <td class="center">${escapeHtml(r.Designator)}</td>
+            <td class="center">${r.Nozzle}</td>
+            <td class="num">${escapeHtml(r["Pos X"])}</td>
+            <td class="num">${escapeHtml(r["Pos Y"])}</td>
+            <td class="num">${escapeHtml(r.Angle)}</td>
+            <td class="center">${escapeHtml(r.Layer)}</td>
+          </tr>`;
+        })
+        .join("");
+
+      pnpBody.querySelectorAll("tr.pnp-row").forEach((tr) => {
+        tr.addEventListener("click", () => {
+          const idx = Number(tr.dataset.idx);
+          selectedRowIndex = selectedRowIndex === idx ? -1 : idx;
+          renderPnpTable();
+          drawScene();
+          if (selectedRowIndex >= 0) {
+            const comp = parsedRows[selectedRowIndex];
+            canvasHud.textContent = `Обрано: ${comp.Designator} (${comp.Comment || comp.Footprint}) @ X=${comp["Pos X"]}, Y=${comp["Pos Y"]}, ∠${comp.Angle}° [${comp.Layer}]`;
+          }
+        });
+      });
+
+      pnpCount.textContent = `${filtered.length} рядків`;
+    }
+
+    function updateBanner() {
+      if (!parsedRows.length) return;
+      const warnings = [];
+      if (unitsDetected.toLowerCase() !== "mm") {
+        warnings.push(`Одиниці '${unitsDetected}' (мають бути mm)`);
+      }
+      if (layersFound.size > 1) {
+        warnings.push(`Різні шари (${[...layersFound].sort().join(", ")})`);
+      }
+      if (coordWarnings > 0) {
+        warnings.push(`Помилка координат у ${coordWarnings} рядках`);
+      }
+
+      if (warnings.length) {
+        banner.className = "banner warn";
+        banner.textContent = "⚠️ " + warnings.join(" | ");
+      } else {
+        banner.className = "banner ok";
+        banner.textContent = `✅ ОК | Одиниці: ${unitsDetected} | Шар: ${[...layersFound].sort().join(", ")} | Компонентів: ${parsedRows.length}`;
+      }
+    }
+
+    function buildK1830Txt() {
+      const rowsToSave = getFilteredRows();
+      const selectedLayer = layerSelect.value;
+      const lines = ["Comment, Footprint, Designator, Nozzle, Pos X, Pos Y, Angle"];
+      for (const r of rowsToSave) {
+        lines.push(
+          `${r.Comment}, ${r.Footprint}, ${r.Designator}, ${r.Nozzle}, ${r["Pos X"]}, ${r["Pos Y"]}, ${r.Angle},`
+        );
+      }
+      return { content: lines.join("\n") + "\n", count: rowsToSave.length, selectedLayer };
+    }
+
+    // --- Gerber & Excellon parser (RS-274X / Drill primitives for 2D preview) ---
+    function classifyGerberLayer(filename) {
+      const f = filename.toLowerCase();
+      if (f.includes("keepout") || f.includes("outline") || f.includes("edge") || f.includes("gm1") || f.includes("gko") || f.endsWith(".gm1") || f.endsWith(".gko")) {
+        return "outline";
+      }
+      if (f.endsWith(".drl") || f.endsWith(".xln") || f.includes("drill")) {
+        return "drill";
+      }
+      if (f.includes("silk") || f.includes("overlay") || f.includes("gto") || f.includes("gbo") || f.endsWith(".gto") || f.endsWith(".gbo")) {
+        return "silk";
+      }
+      if (f.includes("mask") || f.includes("soldermask") || f.includes("gts") || f.includes("gbs") || f.endsWith(".gts") || f.endsWith(".gbs")) {
+        return "mask";
+      }
+      if (f.includes("copper") || f.includes("signal") || f.includes("gtl") || f.includes("gbl") || f.endsWith(".gtl") || f.endsWith(".gbl") || f.endsWith(".gbr") || f.endsWith(".ger")) {
+        return "copper";
+      }
+      return "copper";
+    }
+
+    function parseGerberOrDrill(text, fileName) {
+      const category = classifyGerberLayer(fileName);
+      let isInch = text.includes("MOIN") || text.includes("INCH");
+      let intDigits = 2;
+      let decDigits = 4;
+      let omitLeading = true;
+
+      const fsMatch = text.match(/%FS([LT])?([AI])X(\d)(\d)Y(\d)(\d)\*%/);
+      if (fsMatch) {
+        omitLeading = (fsMatch[1] || "L") === "L";
+        intDigits = Number(fsMatch[3]) || 2;
+        decDigits = Number(fsMatch[4]) || 4;
+      }
+
+      const scaleToMm = isInch ? 25.4 : 1.0;
+      const totalDigits = intDigits + decDigits;
+
+      function parseCoordToken(raw, prevMm) {
+        if (!raw) return prevMm;
+        const sign = raw.startsWith("-") ? -1 : raw.startsWith("+") ? 1 : 1;
+        const digitsOnly = raw.replace(/^[+-]/, "");
+        if (!digitsOnly) return prevMm;
+        if (digitsOnly.includes(".")) {
+          return Number(digitsOnly) * sign * scaleToMm;
+        }
+        let numVal;
+        if (omitLeading) {
+          numVal = Number(digitsOnly) / Math.pow(10, decDigits);
+        } else {
+          const padded = digitsOnly.padStart(totalDigits, "0");
+          numVal = Number(padded) / Math.pow(10, decDigits);
+        }
+        return numVal * sign * scaleToMm;
+      }
+
+      const apertures = new Map();
+      apertures.set(10, { type: "C", sizeMm: 0.4 });
+
+      // %ADD10C,0.500*%
+      const adRegex = /%AD(\d+)([A-Z]+),([^%]*)\*%/g;
+      let adMatch;
+      while ((adMatch = adRegex.exec(text)) !== null) {
+        const code = Number(adMatch[1]);
+        const shape = adMatch[2];
+        const params = adMatch[3].split("X").map((v) => Number(v) * scaleToMm);
+        apertures.set(code, {
+          type: shape,
+          sizeMm: params[0] || 0.3,
+          wMm: params[0] || 0.3,
+          hMm: params[1] || params[0] || 0.3,
+        });
+      }
+
+      const primitives = [];
+      let curX = 0;
+      let curY = 0;
+      let curAp = 10;
+      let isRegion = false;
+      let regionPoints = [];
+
+      // Split statements by '*'
+      const statements = text.replace(/\r?\n/g, "").split("*").map((s) => s.trim()).filter(Boolean);
+
+      for (const stmt of statements) {
+        if (stmt.startsWith("%")) continue;
+        if (stmt === "G36") {
+          isRegion = true;
+          regionPoints = [];
+          continue;
+        }
+        if (stmt === "G37") {
+          if (regionPoints.length > 1) {
+            primitives.push({ kind: "poly", points: regionPoints });
+          }
+          isRegion = false;
+          regionPoints = [];
+          continue;
+        }
+
+        const dCodeMatch = stmt.match(/D0?([123])$/);
+        const apSelectMatch = stmt.match(/^(?:G54)?D(\d+)$/);
+        if (apSelectMatch && !/[XY]/.test(stmt)) {
+          const dNum = Number(apSelectMatch[1]);
+          if (dNum >= 10) curAp = dNum;
+          continue;
+        }
+
+        const xMatch = stmt.match(/X([+-]?\d+(?:\.\d+)?)/);
+        const yMatch = stmt.match(/Y([+-]?\d+(?:\.\d+)?)/);
+        const nextX = xMatch ? parseCoordToken(xMatch[1], curX) : curX;
+        const nextY = yMatch ? parseCoordToken(yMatch[1], curY) : curY;
+
+        if (isRegion) {
+          if (dCodeMatch && dCodeMatch[1] === "2") {
+            regionPoints = [{ x: nextX, y: nextY }];
+          } else {
+            regionPoints.push({ x: nextX, y: nextY });
+          }
+          curX = nextX;
+          curY = nextY;
+          continue;
+        }
+
+        if (dCodeMatch) {
+          const op = dCodeMatch[1];
+          const ap = apertures.get(curAp) || { type: "C", sizeMm: 0.3, wMm: 0.3, hMm: 0.3 };
+          if (op === "1") {
+            primitives.push({
+              kind: "line",
+              x1: curX,
+              y1: curY,
+              x2: nextX,
+              y2: nextY,
+              widthMm: ap.sizeMm || 0.25,
+            });
+          } else if (op === "3") {
+            primitives.push({
+              kind: "flash",
+              x: nextX,
+              y: nextY,
+              shape: ap.type,
+              wMm: ap.wMm || ap.sizeMm || 0.5,
+              hMm: ap.hMm || ap.sizeMm || 0.5,
+            });
+          }
+        }
+
+        curX = nextX;
+        curY = nextY;
+      }
+
+      // Compute layer bounds
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      const includePt = (x, y, pad = 0) => {
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+        minX = Math.min(minX, x - pad);
+        minY = Math.min(minY, y - pad);
+        maxX = Math.max(maxX, x + pad);
+        maxY = Math.max(maxY, y + pad);
+      };
+
+      for (const p of primitives) {
+        if (p.kind === "line") {
+          const pad = (p.widthMm || 0.2) * 0.5;
+          includePt(p.x1, p.y1, pad);
+          includePt(p.x2, p.y2, pad);
+        } else if (p.kind === "flash") {
+          includePt(p.x, p.y, Math.max(p.wMm, p.hMm) * 0.5);
+        } else if (p.kind === "poly") {
+          for (const pt of p.points) includePt(pt.x, pt.y, 0);
+        }
+      }
+
+      const bounds = Number.isFinite(minX) ? { minX, minY, maxX, maxY } : null;
+      return { name: fileName, category, primitives, bounds };
+    }
+
+    function recomputeGerberBounds() {
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const layer of gerberLayers) {
+        if (!layer.bounds) continue;
+        minX = Math.min(minX, layer.bounds.minX);
+        minY = Math.min(minY, layer.bounds.minY);
+        maxX = Math.max(maxX, layer.bounds.maxX);
+        maxY = Math.max(maxY, layer.bounds.maxY);
+      }
+      gerberBounds = Number.isFinite(minX) ? { minX, minY, maxX, maxY } : null;
+    }
+
+    async function handleZipFile(file) {
+      try {
+        const zip = await JSZip.loadAsync(file);
+        const entries = [];
+        gerberLayers = [];
+
+        const filePromises = [];
+        zip.forEach((relativePath, zipEntry) => {
+          if (!zipEntry.dir) {
+            const cleanName = relativePath.split("/").pop();
+            const size = zipEntry._data?.uncompressedSize ?? 0;
+            entries.push({
+              name: cleanName,
+              dateStr: formatZipDate(zipEntry.date),
+              size,
+            });
+
+            const ext = cleanName.split(".").pop()?.toLowerCase() || "";
+            if (["gbr", "ger", "gtl", "gbl", "gts", "gbs", "gto", "gbo", "gm1", "gko", "drl", "xln", "txt"].includes(ext)) {
+              filePromises.push(
+                zipEntry.async("string").then((content) => {
+                  if (content.includes("%") || content.includes("D0") || content.includes("X") || content.includes("T0")) {
+                    gerberLayers.push(parseGerberOrDrill(content, cleanName));
+                  }
+                })
+              );
+            }
+          }
+        });
+
+        await Promise.all(filePromises);
+        recomputeGerberBounds();
+
+        entries.sort((a, b) => a.name.localeCompare(b.name));
+        const formattedLines = entries.map(
+          (item) => `${item.dateStr}  ${formatSizeSpaces(item.size).padStart(12, " ")}  ${item.name}`
+        );
+
+        gerberOutput.textContent = formattedLines.length
+          ? formattedLines.join("\n")
+          : "Архів порожній.";
+        gerberMeta.textContent = `${file.name} (${entries.length} файлів, ${gerberLayers.length} шарів)`;
+        statusEl.textContent = `Прочитано Gerber ZIP: ${file.name} (розпізнано шарів: ${gerberLayers.length})`;
+        fitViewToContent();
+        drawScene();
+      } catch (err) {
+        alert("Помилка читання ZIP: " + err.message);
+      }
+    }
+
+    // --- Canvas rendering (Gerber + PnP objects) ---
+    function resizeCanvas() {
+      const rect = canvas.parentElement.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+      canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      drawScene();
+    }
+
+    function boardToScreen(bx, by) {
+      return {
+        sx: viewState.offsetX + bx * viewState.scale,
+        sy: viewState.offsetY - by * viewState.scale,
+      };
+    }
+
+    function screenToBoard(sx, sy) {
+      return {
+        bx: (sx - viewState.offsetX) / viewState.scale,
+        by: (viewState.offsetY - sy) / viewState.scale,
+      };
+    }
+
+    function fitViewToContent() {
+      const rect = canvas.parentElement.getBoundingClientRect();
+      const w = Math.max(200, rect.width);
+      const h = Math.max(200, rect.height);
+
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      if (gerberBounds) {
+        minX = Math.min(minX, gerberBounds.minX);
+        minY = Math.min(minY, gerberBounds.minY);
+        maxX = Math.max(maxX, gerberBounds.maxX);
+        maxY = Math.max(maxY, gerberBounds.maxY);
+      }
+      for (const r of getFilteredRows()) {
+        if (!r.isCoordOk) continue;
+        minX = Math.min(minX, r.valX - 2);
+        minY = Math.min(minY, r.valY - 2);
+        maxX = Math.max(maxX, r.valX + 2);
+        maxY = Math.max(maxY, r.valY + 2);
+      }
+
+      if (!Number.isFinite(minX)) {
+        viewState.scale = 5;
+        viewState.offsetX = 40;
+        viewState.offsetY = h - 40;
+        return;
+      }
+
+      const spanX = Math.max(5, maxX - minX);
+      const spanY = Math.max(5, maxY - minY);
+      const pad = 42;
+      const scaleX = (w - pad * 2) / spanX;
+      const scaleY = (h - pad * 2) / spanY;
+      viewState.scale = Math.max(0.5, Math.min(60, Math.min(scaleX, scaleY)));
+      viewState.offsetX = w * 0.5 - ((minX + maxX) * 0.5) * viewState.scale;
+      viewState.offsetY = h * 0.5 + ((minY + maxY) * 0.5) * viewState.scale;
+    }
+
+    function drawGerberLayer(layer, color, alpha = 0.85) {
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+
+      for (const p of layer.primitives) {
+        if (p.kind === "line") {
+          const a = boardToScreen(p.x1, p.y1);
+          const b = boardToScreen(p.x2, p.y2);
+          ctx.lineWidth = Math.max(1, (p.widthMm || 0.2) * viewState.scale);
+          ctx.beginPath();
+          ctx.moveTo(a.sx, a.sy);
+          ctx.lineTo(b.sx, b.sy);
+          ctx.stroke();
+        } else if (p.kind === "flash") {
+          const c = boardToScreen(p.x, p.y);
+          const pw = Math.max(1.5, p.wMm * viewState.scale);
+          const ph = Math.max(1.5, p.hMm * viewState.scale);
+          if (p.shape === "R") {
+            ctx.fillRect(c.sx - pw * 0.5, c.sy - ph * 0.5, pw, ph);
+          } else {
+            ctx.beginPath();
+            ctx.arc(c.sx, c.sy, pw * 0.5, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        } else if (p.kind === "poly" && p.points.length > 1) {
+          ctx.beginPath();
+          p.points.forEach((pt, idx) => {
+            const s = boardToScreen(pt.x, pt.y);
+            if (idx === 0) ctx.moveTo(s.sx, s.sy);
+            else ctx.lineTo(s.sx, s.sy);
+          });
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+
+    function drawPnpObjects() {
+      if (!layerToggles.pnp.checked) return;
+      const rows = getFilteredRows();
+      const showLabels = layerToggles.labels.checked;
+
+      for (const r of rows) {
+        if (!r.isCoordOk) continue;
+        const pos = boardToScreen(r.valX, r.valY);
+        const isBot = r.Layer.toLowerCase().includes("bottom");
+        const isSelected = r._idx === selectedRowIndex;
+        const isHovered = r._idx === hoveredRowIndex;
+
+        const baseColor = isBot ? "#f59e0b" : "#38bdf8";
+        const activeColor = "#ef4444";
+
+        ctx.save();
+        ctx.translate(pos.sx, pos.sy);
+        // Board rotation is counter-clockwise in XY; canvas Y is flipped
+        ctx.rotate((-r.valRot * Math.PI) / 180);
+
+        const boxPx = Math.max(8, Math.min(34, 1.4 * viewState.scale));
+        ctx.strokeStyle = isSelected || isHovered ? activeColor : baseColor;
+        ctx.fillStyle = isSelected
+          ? "rgba(239, 68, 68, 0.25)"
+          : isHovered
+            ? "rgba(250, 204, 21, 0.22)"
+            : isBot
+              ? "rgba(245, 158, 11, 0.14)"
+              : "rgba(56, 189, 248, 0.14)";
+        ctx.lineWidth = isSelected || isHovered ? 2.2 : 1.3;
+
+        ctx.beginPath();
+        ctx.rect(-boxPx * 0.5, -boxPx * 0.5, boxPx, boxPx);
+        ctx.fill();
+        ctx.stroke();
+
+        // Orientation marker (+X local direction)
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(boxPx * 0.7, 0);
+        ctx.stroke();
+
+        // Pin 1 dot
+        ctx.fillStyle = isSelected || isHovered ? activeColor : baseColor;
+        ctx.beginPath();
+        ctx.arc(-boxPx * 0.3, -boxPx * 0.3, 2, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+
+        if (showLabels && (viewState.scale >= 3.2 || isSelected || isHovered)) {
+          ctx.save();
+          ctx.font = isSelected || isHovered ? "bold 11px monospace" : "10px monospace";
+          ctx.fillStyle = isSelected || isHovered ? "#fde047" : "#f8fafc";
+          ctx.fillText(r.Designator, pos.sx + 5, pos.sy - 5);
+          ctx.restore();
+        }
+      }
+    }
+
+    function drawScene() {
+      const rect = canvas.parentElement.getBoundingClientRect();
+      const w = rect.width;
+      const h = rect.height;
+
+      ctx.clearRect(0, 0, w, h);
+
+      // Subtle origin axes (0, 0)
+      const origin = boardToScreen(0, 0);
+      ctx.save();
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, origin.sy);
+      ctx.lineTo(w, origin.sy);
+      ctx.moveTo(origin.sx, 0);
+      ctx.lineTo(origin.sx, h);
+      ctx.stroke();
+      ctx.restore();
+
+      const palette = {
+        copper: { color: "#d97706", alpha: 0.72 },
+        mask: { color: "#10b981", alpha: 0.35 },
+        silk: { color: "#f8fafc", alpha: 0.85 },
+        outline: { color: "#f43f5e", alpha: 0.95 },
+        drill: { color: "#e2e8f0", alpha: 0.9 },
+      };
+
+      for (const layer of gerberLayers) {
+        if (layer.category === "outline" && !layerToggles.outline.checked) continue;
+        if (layer.category === "copper" && !layerToggles.copper.checked) continue;
+        if (layer.category === "mask" && !layerToggles.mask.checked) continue;
+        if (layer.category === "silk" && !layerToggles.silk.checked) continue;
+        if (layer.category === "drill" && !layerToggles.drill.checked) continue;
+
+        const style = palette[layer.category] || palette.copper;
+        drawGerberLayer(layer, style.color, style.alpha);
+      }
+
+      drawPnpObjects();
+    }
+
+    function findPnpAtScreen(sx, sy) {
+      const { bx, by } = screenToBoard(sx, sy);
+      const hitRadiusMm = Math.max(1.2, 10 / viewState.scale);
+      const rows = getFilteredRows();
+      for (let i = rows.length - 1; i >= 0; i--) {
+        const r = rows[i];
+        if (!r.isCoordOk) continue;
+        const dist = Math.hypot(r.valX - bx, r.valY - by);
+        if (dist <= hitRadiusMm) return r;
+      }
+      return null;
+    }
+
+    canvas.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      const before = screenToBoard(sx, sy);
+
+      const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+      viewState.scale = Math.max(0.4, Math.min(120, viewState.scale * factor));
+
+      viewState.offsetX = sx - before.bx * viewState.scale;
+      viewState.offsetY = sy + before.by * viewState.scale;
+      drawScene();
+    }, { passive: false });
+
+    canvas.addEventListener("mousedown", (e) => {
+      if (e.button !== 0) return;
+      viewState.isPanning = true;
+      viewState.dragStartX = e.clientX;
+      viewState.dragStartY = e.clientY;
+      viewState.movedDuringDrag = false;
+      canvas.classList.add("panning");
+    });
+
+    window.addEventListener("mousemove", (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+
+      if (viewState.isPanning) {
+        const dx = e.clientX - viewState.dragStartX;
+        const dy = e.clientY - viewState.dragStartY;
+        if (Math.hypot(dx, dy) > 3) viewState.movedDuringDrag = true;
+        viewState.offsetX += dx;
+        viewState.offsetY += dy;
+        viewState.dragStartX = e.clientX;
+        viewState.dragStartY = e.clientY;
+        drawScene();
+        return;
+      }
+
+      if (sx >= 0 && sy >= 0 && sx <= rect.width && sy <= rect.height) {
+        const hit = findPnpAtScreen(sx, sy);
+        const nextIdx = hit ? hit._idx : -1;
+        if (nextIdx !== hoveredRowIndex) {
+          hoveredRowIndex = nextIdx;
+          drawScene();
+        }
+        const b = screenToBoard(sx, sy);
+        if (hit) {
+          canvasHud.textContent = `${hit.Designator} | ${hit.Comment || hit.Footprint} | X=${hit["Pos X"]}, Y=${hit["Pos Y"]}, ∠${hit.Angle}° | ${hit.Layer}`;
+        } else {
+          canvasHud.textContent = `X=${b.bx.toFixed(2)} mm, Y=${b.by.toFixed(2)} mm | Масштаб: ${viewState.scale.toFixed(1)} px/mm`;
+        }
+      }
+    });
+
+    window.addEventListener("mouseup", (e) => {
+      if (!viewState.isPanning) return;
+      viewState.isPanning = false;
+      canvas.classList.remove("panning");
+
+      if (!viewState.movedDuringDrag) {
+        const rect = canvas.getBoundingClientRect();
+        const sx = e.clientX - rect.left;
+        const sy = e.clientY - rect.top;
+        if (sx >= 0 && sy >= 0 && sx <= rect.width && sy <= rect.height) {
+          const hit = findPnpAtScreen(sx, sy);
+          selectedRowIndex = hit ? hit._idx : -1;
+          renderPnpTable();
+          drawScene();
+        }
+      }
+    });
+
+    // --- Drag & Drop on page ---
+    let dragCounter = 0;
+
+    window.addEventListener("dragenter", (e) => {
+      e.preventDefault();
+      dragCounter++;
+      document.body.classList.add("dragging");
+    });
+
+    window.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    });
+
+    window.addEventListener("dragleave", () => {
+      dragCounter = Math.max(0, dragCounter - 1);
+      if (dragCounter === 0) {
+        document.body.classList.remove("dragging");
+      }
+    });
+
+    window.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      dragCounter = 0;
+      document.body.classList.remove("dragging");
+
+      const files = [...(e.dataTransfer?.files || [])];
+      if (!files.length) return;
+
+      for (const file of files) {
+        const lower = file.name.toLowerCase();
+        if (lower.endsWith(".zip")) {
+          await handleZipFile(file);
+        } else if (lower.endsWith(".csv") || lower.endsWith(".txt")) {
+          const text = await file.text();
+          handleCsvText(text, file.name);
+        }
+      }
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "r" || e.key === "R" || e.key === "к" || e.key === "К") {
+        fitViewToContent();
+        drawScene();
+      }
+    });
+
+    Object.values(layerToggles).forEach((chk) => {
+      chk.addEventListener("change", drawScene);
+    });
+
+    resetViewBtn.addEventListener("click", () => {
+      fitViewToContent();
+      drawScene();
+    });
+
+    function formatZipDate(dateObj) {
+      const d = dateObj instanceof Date && !isNaN(dateObj) ? dateObj : new Date();
+      const dd = String(d.getDate()).padStart(2, "0");
+      const mm = String(d.getMonth() + 1).padStart(2, "0");
+      const yyyy = d.getFullYear();
+      const hh = String(d.getHours()).padStart(2, "0");
+      const min = String(d.getMinutes()).padStart(2, "0");
+      return `${dd}.${mm}.${yyyy}  ${hh}:${min}`;
+    }
+
+    function formatSizeSpaces(bytes) {
+      return Number(bytes || 0)
+        .toString()
+        .replace(/\B(?=(\d{3})+(?!\d))/g, "\u00A0");
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replaceAll("&", "&")
+        .replaceAll("<", "<")
+        .replaceAll(">", ">")
+        .replaceAll('"', '"');
+    }
+
+    csvInput.addEventListener("change", (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => handleCsvText(String(reader.result || ""), file.name);
+      reader.readAsText(file, "utf-8");
+    });
+
+    zipInput.addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      await handleZipFile(file);
+    });
+
+    layerSelect.addEventListener("change", () => {
+      renderPnpTable();
+      drawScene();
+    });
+
+    saveBtn.addEventListener("click", () => {
+      const { content, count, selectedLayer } = buildK1830Txt();
+      const suffix = selectedLayer === "Всі шари" ? "" : `_${selectedLayer}`;
+      const outName = `${currentCsvName}_K1830${suffix}.txt`;
+
+      const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = outName;
+      a.click();
+      URL.revokeObjectURL(url);
+
+      statusEl.textContent = `Збережено ${outName} (${count} рядків)`;
+    });
+
+    copyBtn.addEventListener("click", async () => {
+      const { content, count } = buildK1830Txt();
+      await navigator.clipboard.writeText(content);
+      statusEl.textContent = `Скопійовано у буфер обміну (${count} рядків)`;
+    });
+
+    window.addEventListener("resize", resizeCanvas);
+    resizeCanvas();
+    fitViewToContent();
+    drawScene();
+
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./sw.js").catch(() => {});
+      });
+    }
+  </script>
+</body>
+</html>
